@@ -11,11 +11,11 @@ enum TravelMode: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .walk: return "Walk"
-        case .brisk: return "Brisk"
-        case .run: return "Run"
-        case .cycle: return "Cycle"
-        case .drive: return "Drive"
+        case .walk: return "步行"
+        case .brisk: return "快走"
+        case .run: return "跑步"
+        case .cycle: return "骑行"
+        case .drive: return "开车"
         }
     }
 
@@ -81,6 +81,7 @@ final class SpoofSession: ObservableObject {
     @Published var lastError: String?
     @Published var isBusy = false
     @Published var joystickActive = false
+    @Published var routeActive = false
 
     @Published var favorites: [SavedPlace] = []
     @Published var recents: [SavedPlace] = []
@@ -119,6 +120,7 @@ final class SpoofSession: ObservableObject {
     func stop(pairing: PairingStore) {
         routeTask?.cancel()
         routeTask = nil
+        routeActive = false
         stopJoystick()
         stopResend()
         stopHealth()
@@ -184,38 +186,63 @@ final class SpoofSession: ObservableObject {
     }
 
     func followRoute(_ coordinates: [CLLocationCoordinate2D], pairing: PairingStore) {
-        guard pairing.hasPairingFile, coordinates.count >= 2 else { return }
+        followRoute(coordinates, pairing: pairing, loop: false, jitter: 0.12)
+    }
+
+    func followRoute(
+        _ coordinates: [CLLocationCoordinate2D],
+        pairing: PairingStore,
+        loop: Bool,
+        jitter: Double
+    ) {
+        guard pairing.hasPairingFile, coordinates.count >= 2 else {
+            if !pairing.hasPairingFile {
+                lastError = "请先在设置里完成本机配对。"
+            }
+            return
+        }
         routeTask?.cancel()
         stopJoystick()
+        routeActive = true
         let mode = travelMode
+        let path = loop ? coordinates + [coordinates[0]] : coordinates
         routeTask = Task { [weak self] in
             guard let self else { return }
-            var previous = coordinates[0]
-            await MainActor.run {
-                self.apply(previous, pairing: pairing, markRecent: true)
-            }
-            for next in coordinates.dropFirst() {
-                if Task.isCancelled { break }
-                let distance = CLLocation(latitude: previous.latitude, longitude: previous.longitude)
-                    .distance(from: CLLocation(latitude: next.latitude, longitude: next.longitude))
-                var speed = mode.baseSpeed * Double.random(in: 0.88...1.12)
-                speed = max(0.8, speed)
-                let stepMeters: CLLocationDistance = min(12, max(4, speed * 0.5))
-                let steps = max(1, Int(ceil(distance / stepMeters)))
-                for i in 1...steps {
-                    if Task.isCancelled { break }
-                    let t = Double(i) / Double(steps)
-                    let coord = CLLocationCoordinate2D(
-                        latitude: previous.latitude + (next.latitude - previous.latitude) * t,
-                        longitude: previous.longitude + (next.longitude - previous.longitude) * t
-                    )
-                    let delay = stepMeters / speed
-                    try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-                    await MainActor.run {
-                        self.apply(coord, pairing: pairing, markRecent: false)
-                    }
+            defer {
+                if !Task.isCancelled {
+                    self.routeActive = false
                 }
-                previous = next
+            }
+            await MainActor.run {
+                self.apply(path[0], pairing: pairing, markRecent: true)
+            }
+            while !Task.isCancelled {
+                var previous = path[0]
+                for next in path.dropFirst() {
+                    if Task.isCancelled { break }
+                    let distance = CLLocation(latitude: previous.latitude, longitude: previous.longitude)
+                        .distance(from: CLLocation(latitude: next.latitude, longitude: next.longitude))
+                    let variation = jitter > 0 ? Double.random(in: (1.0 - jitter)...(1.0 + jitter)) : 1.0
+                    var speed = mode.baseSpeed * variation
+                    speed = max(0.8, speed)
+                    let stepMeters: CLLocationDistance = min(12, max(4, speed * 0.5))
+                    let steps = max(1, Int(ceil(distance / stepMeters)))
+                    for i in 1...steps {
+                        if Task.isCancelled { break }
+                        let t = Double(i) / Double(steps)
+                        let coord = CLLocationCoordinate2D(
+                            latitude: previous.latitude + (next.latitude - previous.latitude) * t,
+                            longitude: previous.longitude + (next.longitude - previous.longitude) * t
+                        )
+                        let delay = stepMeters / speed
+                        try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                        await MainActor.run {
+                            self.apply(coord, pairing: pairing, markRecent: false)
+                        }
+                    }
+                    previous = next
+                }
+                if !loop || Task.isCancelled { break }
             }
         }
     }
