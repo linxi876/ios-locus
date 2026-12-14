@@ -7,7 +7,7 @@ on:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
 
@@ -35,3 +35,4 @@ jobs:
         with:
           name: Locus-unsigned-ipa
           path: Locus-unsigned.ipa
+
