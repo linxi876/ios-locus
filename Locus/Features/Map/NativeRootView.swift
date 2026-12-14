@@ -7,7 +7,7 @@ struct NativeRootView: View {
 
     @State private var position: MapCameraPosition = .region(
         MKCoordinateRegion(
-            center: CLLocationCoordinate2D(latitude: 34.4336, longitude: 113.7074),
+            center: ChinaCoord.wgsToGcj(CLLocationCoordinate2D(latitude: 34.4336, longitude: 113.7074)),
             span: MKCoordinateSpan(latitudeDelta: 0.012, longitudeDelta: 0.012)
         )
     )
@@ -35,7 +35,8 @@ struct NativeRootView: View {
             MapReader { proxy in
                 Map(position: $position) {
                     if let pin = session.simulated ?? session.pin {
-                        Annotation("模拟位置", coordinate: pin) {
+                        let displayPin = ChinaCoord.wgsToGcj(pin)
+                        Annotation("模拟位置", coordinate: displayPin) {
                             ZStack {
                                 Circle().fill(LocusTheme.accent.opacity(0.25))
                                     .frame(width: 42, height: 42)
@@ -46,11 +47,11 @@ struct NativeRootView: View {
                         }
                     }
                     if routePoints.count > 1 {
-                        MapPolyline(coordinates: routePoints)
+                        MapPolyline(coordinates: routePoints.map { ChinaCoord.wgsToGcj($0) })
                             .stroke(LocusTheme.accent, lineWidth: 5)
                     }
                     ForEach(Array(routePoints.enumerated()), id: \.offset) { index, point in
-                        Annotation("", coordinate: point) {
+                        Annotation("", coordinate: ChinaCoord.wgsToGcj(point)) {
                             Circle()
                                 .fill(LocusTheme.accent)
                                 .frame(width: 16, height: 16)
@@ -154,11 +155,16 @@ struct NativeRootView: View {
         }
         .padding(14)
         .nativeGlass(28)
+        .transaction { $0.disablesAnimations = true }
     }
 
     private func tabButton(_ title: String, index: Int) -> some View {
         Button {
-            tab = index
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                tab = index
+            }
         } label: {
             Text(title)
                 .font(.subheadline.weight(.semibold))
@@ -268,12 +274,13 @@ struct NativeRootView: View {
     }
 
     private func handleMapTap(_ coordinate: CLLocationCoordinate2D) {
+        let wgs = ChinaCoord.gcjToWgs(coordinate)
         if tab == 0 {
-            session.pin = coordinate
-            latText = String(format: "%.6f", coordinate.latitude)
-            lonText = String(format: "%.6f", coordinate.longitude)
+            session.pin = wgs
+            latText = String(format: "%.6f", wgs.latitude)
+            lonText = String(format: "%.6f", wgs.longitude)
         } else {
-            routePoints.append(coordinate)
+            routePoints.append(wgs)
         }
     }
 
@@ -327,7 +334,7 @@ struct NativeRootView: View {
         loopOn = route.loop
         jitterOn = route.jitter
         position = .region(MKCoordinateRegion(
-            center: coords[0],
+            center: ChinaCoord.wgsToGcj(coords[0]),
             span: MKCoordinateSpan(latitudeDelta: 0.012, longitudeDelta: 0.012)
         ))
     }
@@ -347,19 +354,6 @@ struct NativeRootView: View {
 extension View {
     @ViewBuilder
     func nativeGlass(_ radius: CGFloat = 24) -> some View {
-        self
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .stroke(
-                        LinearGradient(
-                            colors: [.white.opacity(0.55), .white.opacity(0.06)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 0.8
-                    )
-            )
-            .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
+        self.locusGlass(.regular, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
     }
 }
